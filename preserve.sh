@@ -2,11 +2,41 @@
 #
 # Restore timestamps and rename iCloud photos/videos.
 #
-# Usage:
-#   ./preserve.sh /path/to/folder
-#
 
 set -euo pipefail
+
+show_help() {
+cat << 'EOF'
+Restore timestamps and rename iCloud/iPhone exported photos and videos.
+
+Usage:
+  preserve.sh [OPTIONS] DIRECTORY
+
+Arguments:
+  DIRECTORY     Folder to process recursively.
+
+Options:
+  -h, --help    Show this help message and exit.
+
+Requirements:
+  - exiftool (install with: brew install exiftool)
+
+What the script does:
+  - Restores filesystem Created At and Modified At timestamps from metadata.
+  - Renames only IMG_* files.
+  - Uses DateTimeOriginal, CreateDate, or CreationTime as timestamp sources.
+  - Includes the device model in the filename.
+  - Prevents filename collisions by appending _1, _2, etc.
+EOF
+}
+
+# Handle help before validating arguments
+case "${1:-}" in
+  -h|--help)
+    show_help
+    exit 0
+    ;;
+esac
 
 if ! command -v exiftool >/dev/null 2>&1; then
     echo "Error: exiftool is not installed."
@@ -16,7 +46,9 @@ if ! command -v exiftool >/dev/null 2>&1; then
 fi
 
 if [ $# -ne 1 ]; then
-    echo "Usage: $0 <directory>"
+    echo "Error: DIRECTORY is required."
+    echo
+    show_help
     exit 1
 fi
 
@@ -39,7 +71,7 @@ echo "=================================================="
 echo
 echo "Restoring Created At / Modified At..."
 
-# Exiftool reads left-to-right. The last valid tag it finds will overwrite the previous ones.
+# Exiftool reads left-to-right. The last valid tag it finds will overwrite the previous one.
 # Order of preference: CreationTime -> CreateDate -> DateTimeOriginal
 exiftool \
     -P \
@@ -74,7 +106,7 @@ do
     if [ -z "$timestamp" ]; then
         timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreateDate "$file")
     fi
-    
+
     # Fall back to CreationTime (PNG screenshots)
     if [ -z "$timestamp" ]; then
         timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreationTime "$file")
