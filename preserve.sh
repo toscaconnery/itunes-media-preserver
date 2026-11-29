@@ -24,9 +24,16 @@ Requirements:
 What the script does:
   - Restores filesystem Created At and Modified At timestamps from metadata.
   - Renames only IMG_* files.
-  - Uses DateTimeOriginal, CreateDate, or CreationTime as timestamp sources.
+  - Uses DateTimeOriginal, CreationDate, or CreateDate as timestamp sources.
   - Includes the device model in the filename.
   - Prevents filename collisions by appending _1, _2, etc.
+
+Notes:
+  - CreationDate is preferred over CreateDate for videos because exporting
+    a video via AirDrop/Photos rewrites the QuickTime CreateDate/ModifyDate
+    atoms to the export time, while CreationDate (and GPS) stay correct.
+    Files downloaded directly from iCloud.com are not affected by this,
+    since they don't go through that export rewrite.
 EOF
 }
 
@@ -72,15 +79,17 @@ echo
 echo "Restoring Created At / Modified At..."
 
 # Exiftool reads left-to-right. The last valid tag it finds will overwrite the previous one.
-# Order of preference: CreationTime -> CreateDate -> DateTimeOriginal
+# Order of preference: CreateDate (last resort, can be wrong on exported videos)
+#                    -> CreationDate (reliable capture time, survives AirDrop/Photos export)
+#                    -> DateTimeOriginal (most reliable, for photos)
 exiftool \
     -P \
     -overwrite_original \
     -r \
-    "-FileModifyDate<CreationTime" \
-    "-FileCreateDate<CreationTime" \
     "-FileModifyDate<CreateDate" \
     "-FileCreateDate<CreateDate" \
+    "-FileModifyDate<CreationDate" \
+    "-FileCreateDate<CreationDate" \
     "-FileModifyDate<DateTimeOriginal" \
     "-FileCreateDate<DateTimeOriginal" \
     "$DIR"
@@ -102,14 +111,14 @@ do
     # Prefer DateTimeOriginal (photos)
     timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -DateTimeOriginal "$file")
 
-    # Fall back to CreateDate (videos)
+    # Fall back to CreationDate (videos — survives AirDrop/Photos export resets)
     if [ -z "$timestamp" ]; then
-        timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreateDate "$file")
+        timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreationDate "$file")
     fi
 
-    # Fall back to CreationTime (PNG screenshots)
+    # Fall back to CreateDate (may be wrong on exported videos, last resort)
     if [ -z "$timestamp" ]; then
-        timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreationTime "$file")
+        timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreateDate "$file")
     fi
 
     # Skip if no timestamp
