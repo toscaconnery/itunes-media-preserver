@@ -100,7 +100,7 @@ exiftool \
 ############################################################
 
 echo
-echo "Renaming IMG_* and UUID-named files..."
+echo "Renaming IMG_*, UUID-named, and app-exported files..."
 
 # Matches 32 hex chars, with or without standard UUID dashes
 # (8-4-4-4-12), case-insensitive, e.g.:
@@ -108,37 +108,61 @@ echo "Renaming IMG_* and UUID-named files..."
 #   0feb3ab5-0536-4cde-bd3c-ff3e1ca8f19a
 UUID_RE='^[[:xdigit:]]{8}-?[[:xdigit:]]{4}-?[[:xdigit:]]{4}-?[[:xdigit:]]{4}-?[[:xdigit:]]{12}$'
 
+# Matches social-app export names like:
+#   171-20230829-135530.709056-slomo
+#   253-20230829-112000.278265-boomeranggif
+# The digits embedded in the name aren't trusted as the real capture time
+# (they can be off from the actual exif date), so these are handled just
+# like UUID files: exiftool supplies the timestamp, the original name is
+# kept as-is and just gets the timestamp prefixed onto it.
+APP_EXPORT_RE='^[0-9]+-[0-9]{8}-[0-9]{6}\.[0-9]+-[a-zA-Z]+$'
+
+# A timestamp is only usable if it matches the exact %Y-%m-%d_%H-%M-%S shape
+# AND isn't an all-zero placeholder date (e.g. "0000:00:00 00:00:00", which
+# some apps/cameras write instead of leaving the tag empty). When the date is
+# invalid, exiftool skips -d formatting and returns the raw, colon-separated
+# value instead, which would otherwise slip through as a bogus "timestamp".
+TS_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$'
+is_valid_timestamp() {
+    [[ "$1" =~ $TS_RE ]] || return 1
+    [[ "$1" != 0000-00-00_* ]]
+}
+
 find "$DIR" -type f | while IFS= read -r file
 do
     filename=$(basename "$file")
     stem="${filename%.*}"
 
     is_img=0
-    is_uuid=0
+    is_other=0
     [[ "$filename" =~ ^IMG_ ]] && is_img=1
-    [[ "$stem" =~ $UUID_RE ]] && is_uuid=1
+    [[ "$stem" =~ $UUID_RE ]] && is_other=1
+    [[ "$stem" =~ $APP_EXPORT_RE ]] && is_other=1
 
-    # Ignore files that are neither IMG_* nor UUID-named
-    if [ "$is_img" -eq 0 ] && [ "$is_uuid" -eq 0 ]; then
+    # Ignore files that are neither IMG_*, UUID-named, nor app-exported
+    if [ "$is_img" -eq 0 ] && [ "$is_other" -eq 0 ]; then
         continue
     fi
 
     # Prefer DateTimeOriginal (photos)
     timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -DateTimeOriginal "$file")
+    is_valid_timestamp "$timestamp" || timestamp=""
 
     # Fall back to CreationDate (videos — survives AirDrop/Photos export resets)
     if [ -z "$timestamp" ]; then
         timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreationDate "$file")
+        is_valid_timestamp "$timestamp" || timestamp=""
     fi
 
     # Fall back to CreateDate (may be wrong on exported videos, last resort)
     if [ -z "$timestamp" ]; then
         timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -CreateDate "$file")
+        is_valid_timestamp "$timestamp" || timestamp=""
     fi
 
-    # Skip if no timestamp
+    # Skip if no usable timestamp (missing, or an all-zero placeholder date)
     [ -z "$timestamp" ] && {
-        echo "Skipping (no timestamp): $filename"
+        echo "Skipping (no valid timestamp): $filename"
         continue
     }
 
@@ -158,7 +182,8 @@ do
 
         newname="${timestamp}_${model}_${stem}.${ext}"
     else
-        # UUID-named files: prefix the timestamp onto the original name as-is
+        # UUID-named / app-exported files: prefix the timestamp onto the
+        # original name as-is
         newname="${timestamp}_${filename}"
     fi
 
