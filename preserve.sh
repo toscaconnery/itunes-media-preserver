@@ -23,9 +23,10 @@ Requirements:
 
 What the script does:
   - Restores filesystem Created At and Modified At timestamps from metadata.
-  - Renames only IMG_* files.
+  - Renames IMG_* files, prefixing timestamp_model_ onto the name.
+  - Renames UUID-named files (hex-only or dashed, e.g. from iCloud.com
+    downloads), prefixing timestamp_ onto the original filename as-is.
   - Uses DateTimeOriginal, CreationDate, or CreateDate as timestamp sources.
-  - Includes the device model in the filename.
   - Prevents filename collisions by appending _1, _2, etc.
 
 Notes:
@@ -95,18 +96,32 @@ exiftool \
     "$DIR"
 
 ############################################################
-# Rename IMG_* files
+# Rename IMG_* and UUID-named files
 ############################################################
 
 echo
-echo "Renaming IMG_* files..."
+echo "Renaming IMG_* and UUID-named files..."
+
+# Matches 32 hex chars, with or without standard UUID dashes
+# (8-4-4-4-12), case-insensitive, e.g.:
+#   0f3f3f9cd56e40ebab7d8b0999c9fa6c
+#   0feb3ab5-0536-4cde-bd3c-ff3e1ca8f19a
+UUID_RE='^[[:xdigit:]]{8}-?[[:xdigit:]]{4}-?[[:xdigit:]]{4}-?[[:xdigit:]]{4}-?[[:xdigit:]]{12}$'
 
 find "$DIR" -type f | while IFS= read -r file
 do
     filename=$(basename "$file")
+    stem="${filename%.*}"
 
-    # Ignore files that are not IMG_*
-    [[ "$filename" =~ ^IMG_ ]] || continue
+    is_img=0
+    is_uuid=0
+    [[ "$filename" =~ ^IMG_ ]] && is_img=1
+    [[ "$stem" =~ $UUID_RE ]] && is_uuid=1
+
+    # Ignore files that are neither IMG_* nor UUID-named
+    if [ "$is_img" -eq 0 ] && [ "$is_uuid" -eq 0 ]; then
+        continue
+    fi
 
     # Prefer DateTimeOriginal (photos)
     timestamp=$(exiftool -s3 -d "%Y-%m-%d_%H-%M-%S" -DateTimeOriginal "$file")
@@ -127,25 +142,33 @@ do
         continue
     }
 
-    model=$(exiftool -s3 -Model "$file")
-
-    # Fallback if model missing
-    [ -z "$model" ] && model="UnknownDevice"
-
-    # Clean model name
-    model=${model#Apple }
-    model=${model// /}
-
     ext="${filename##*.}"
     dir=$(dirname "$file")
 
-    newname="${timestamp}_${model}_${filename%.*}.${ext}"
+    if [ "$is_img" -eq 1 ]; then
+        # IMG_* files: keep the model in the name, as before
+        model=$(exiftool -s3 -Model "$file")
+
+        # Fallback if model missing
+        [ -z "$model" ] && model="UnknownDevice"
+
+        # Clean model name
+        model=${model#Apple }
+        model=${model// /}
+
+        newname="${timestamp}_${model}_${stem}.${ext}"
+    else
+        # UUID-named files: prefix the timestamp onto the original name as-is
+        newname="${timestamp}_${filename}"
+    fi
+
     target="$dir/$newname"
 
     # Avoid duplicate filenames
     i=1
+    base_target="$target"
     while [ -e "$target" ] && [ "$target" != "$file" ]; do
-        target="$dir/${timestamp}_${model}_$i.${ext}"
+        target="${base_target%.*}_$i.${ext}"
         ((i++))
     done
 
